@@ -159,6 +159,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         refreshFiles(loadDefaultDbc = true)
+        refreshStorageAccess()
         refreshUsbDevices()
         refreshDiagnostics()
     }
@@ -199,11 +200,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshWorkspace() {
         refreshFiles(loadDefaultDbc = _state.value.dbc == null)
         refreshUsbDevices(true)
+        refreshStorageAccess()
         refreshDiagnostics()
     }
 
     fun onResume() {
         refreshUsbDevices()
+        refreshStorageAccess()
+    }
+
+    fun refreshStorageAccess() {
+        _state.update {
+            it.copy(
+                directStorageAccess = SharedStorage.hasDirectStorageAccess(app),
+                allFilesAccess = SharedStorage.hasAllFilesAccess(app),
+            )
+        }
     }
 
     private fun refreshFiles(loadDefaultDbc: Boolean = false) {
@@ -280,7 +292,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     val target = File(paths.root, name)
                     val temp = File(paths.root, ".import-${System.nanoTime()}.tmp")
                     try {
-                        SharedStorage.copyUriToFile(resolver, uri, temp)
+                        SharedStorage.copyUriToFile(app, uri, temp)
                         val parsed = DbcParser.parse(temp.readText())
                         val database = parsed.database
                         if (database == null || database.messages.isEmpty()) {
@@ -310,6 +322,111 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Import from a file chosen by the in-app direct-storage browser. */
+    fun importDbcFromFile(source: File) {
+        if (_state.value.fileImport.busy) return
+        _state.update { it.copy(fileImport = FileTransferUi(busy = true, message = "Copying DBC…")) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val name = SharedStorage.safeFileName(source.name, "imported.dbc", ".dbc")
+                    val target = File(paths.root, name)
+                    val temp = File(paths.root, ".import-${System.nanoTime()}.tmp")
+                    try {
+                        SharedStorage.copyLocalFile(source, temp)
+                        val parsed = DbcParser.parse(temp.readText())
+                        val database = parsed.database
+                        if (database == null || database.messages.isEmpty()) {
+                            error("No DBC messages found in the selected file")
+                        }
+                        SharedStorage.replaceFile(temp, target)
+                        target
+                    } finally {
+                        temp.delete()
+                    }
+                }
+            }
+            result.onSuccess { file ->
+                refreshFiles()
+                loadDbcNow(file, silent = true)
+                _state.update {
+                    it.copy(fileImport = FileTransferUi(message = "Imported ${file.name} into app data and loaded it"))
+                }
+                toast("DBC imported: ${file.name}")
+            }.onFailure { error ->
+                val message = error.message ?: error.javaClass.simpleName
+                _state.update { it.copy(fileImport = FileTransferUi(error = "DBC import failed: $message")) }
+                toast("DBC import failed: $message", error = true)
+            }
+        }
+    }
+
+    /** Import from a file chosen by the in-app direct-storage browser. */
+    fun importEcuArchiveFromFile(source: File) {
+        if (_state.value.fileImport.busy) return
+        _state.update { it.copy(fileImport = FileTransferUi(busy = true, message = "Copying ecu.zip…")) }
+        viewModelScope.launch {
+            val temp = File(paths.root, ".ecu-import-${System.nanoTime()}.zip")
+            val validated = withContext(Dispatchers.IO) {
+                runCatching {
+                    SharedStorage.copyLocalFile(source, temp)
+                    SharedStorage.validateDdt4allArchive(temp)
+                }
+            }
+            if (validated.isFailure) {
+                temp.delete()
+                val message = validated.exceptionOrNull()?.message ?: "Unknown error"
+                _state.update { it.copy(fileImport = FileTransferUi(error = "ECU archive import failed: $message")) }
+                toast("ECU archive import failed: $message", error = true)
+                return@launch
+            }
+            ddt4allController.prepareForArchiveReplace()
+            val replaced = withContext(Dispatchers.IO) {
+                runCatching { SharedStorage.replaceFile(temp, paths.ecuZip) }
+            }
+            temp.delete()
+            if (replaced.isFailure) {
+                ddt4allController.reloadArchive()
+                val message = replaced.exceptionOrNull()?.message ?: "Unknown error"
+                _state.update { it.copy(fileImport = FileTransferUi(error = "Could not replace ecu.zip: $message")) }
+                toast("ECU archive import failed: $message", error = true)
+                return@launch
+            }
+            ddt4allController.reloadArchive()
+            refreshFiles()
+            refreshDiagnostics()
+            val size = paths.ecuZip.length()
+            _state.update {
+                it.copy(fileImport = FileTransferUi(message = "Imported ecu.zip (${formatBytes(size)}) into app data"))
+            }
+            toast("ECU archive imported")
+        }
+    }
+
+    /**
+     * Handles "Open with" / Share from a file manager. This path bypasses the
+     * head-unit document picker and receives the file manager's own URI grant.
+     */
+    fun importFileFromUri(uri: Uri, mimeHint: String? = null) {
+        val resolver = app.contentResolver
+        val name = runCatching { SharedStorage.displayName(resolver, uri) }.getOrNull()
+            ?: uri.lastPathSegment?.substringAfterLast('/')
+            ?: ""
+        val mime = runCatching { resolver.getType(uri) }.getOrNull() ?: mimeHint.orEmpty()
+        val lower = name.lowercase(Locale.US)
+        when {
+            lower.endsWith(".zip") || mime.contains("zip", ignoreCase = true) -> {
+                setDestination(Destination.FILES)
+                importEcuArchiveFromUri(uri)
+            }
+            lower.endsWith(".dbc") || mime.startsWith("text/", ignoreCase = true) -> {
+                setDestination(Destination.FILES)
+                importDbcFromUri(uri)
+            }
+            else -> toast("Open a .zip ECU archive or a .dbc file with XCB CAN Studio", error = true)
+        }
+    }
+
     fun importEcuArchiveFromUri(uri: Uri) {
         if (_state.value.fileImport.busy) return
         _state.update { it.copy(fileImport = FileTransferUi(busy = true, message = "Copying ecu.zip…")) }
@@ -317,7 +434,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val temp = File(paths.root, ".ecu-import-${System.nanoTime()}.zip")
             val validated = withContext(Dispatchers.IO) {
                 runCatching {
-                    SharedStorage.copyUriToFile(app.contentResolver, uri, temp)
+                    SharedStorage.copyUriToFile(app, uri, temp)
                     SharedStorage.validateDdt4allArchive(temp)
                 }
             }
@@ -456,7 +573,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    SharedStorage.copyFileToUri(app.contentResolver, source, uri)
+                    SharedStorage.copyFileToUri(app, source, uri)
                     SharedStorage.displayName(app.contentResolver, uri) ?: source.name
                 }
             }

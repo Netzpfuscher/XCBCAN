@@ -51,6 +51,10 @@ Compose UI
 - **Native DDT4all diagnostics** (direct **DDT4all** destination):
   - Connection, Layout and Explorer pages; the Connection page holds source,
     scan, session and log, while Layout/Explorer show a compact session strip
+  - scan identification now always returns to the default session before the
+    legacy 10 C0 / 21 80 fallback, accepts Classic and CAN-FD response frames
+    independently of the request format, uses per-frame ISO-TP/ResponsePending
+    timeouts, and displays the identification error on failed rows
   - a real rendered layout canvas (absolute DDT4all positions, colours, text
     and `.pic` images), enabled by default with a **Rendered layout** switch
     and Fit/75/100/125% zoom; selecting an ECU jumps to Layout and starts the
@@ -167,7 +171,11 @@ Compose UI
   DDT4all archive and reloads its catalog. **Shared storage export** lists ECU
   backups and recordings/logs and copies them to
   `Download/XCB CAN Studio` with MediaStore, or to any shared folder with
-  **Save as…**. No broad storage permission is requested.
+  **Save as…**. The SAF picker path needs no broad storage permission. When a
+  head-unit picker reports a large file as 0 B, the app can resolve the
+  selected document to its direct path (with **All files access**) or try the
+  same filename through MediaStore; **Open with / Share** from the device's
+  file manager is a third fallback that bypasses the picker entirely.
 - **Keep-screen-awake while streaming** and foreground-only operation.
 
 ### Intentionally not in this build
@@ -282,9 +290,10 @@ The resolved folder is:
 
 The **Files & data** screen provides File explorer, Shared storage export, the
 DBC/layout/trace lists and Refresh. Paths and adb commands remain in this
-README and in the data-folder section above. No broad storage permission is
-requested; the screen no longer shows the full path listing or the external
-storage policy card.
+README and in the data-folder section above. The SAF path needs no broad
+storage permission; optional All files access is used only for the direct
+Download/USB fallback. The screen no longer shows the full path listing or
+the external storage policy card.
 
 Notes:
 
@@ -354,11 +363,16 @@ deleted until recording is stopped.
 To select a DBC or an `ecu.zip` from shared storage, open **Files & data** and
 use **File explorer → Select DBC file…** or **Select ecu.zip…**. These open
 Android's document picker (Downloads, Documents, USB storage or another
-provider). The app copies the selection into its own `xcb/` folder without
-requesting broad storage permission. A DBC import validates the file before it
-replaces its target and loads it; an ECU archive import validates that the ZIP
-contains `db.json` before it replaces `ecu.zip` and reloads the DDT4all
-catalog. Cancel the picker to leave the current files untouched.
+provider). The app copies the selection into its own `xcb/` folder. The SAF
+path needs no broad storage permission. On head units where the picker shows a
+large Download or USB file as 0 B, grant **All files access** (Android 11+) or
+the read/write runtime permission (Android 10 and older) with **File explorer →
+Grant storage access**; XCB CAN Studio then falls back to the document's direct
+filesystem path for both imports and Save as destinations. A DBC import
+validates the file before it replaces its target and loads it; an ECU archive
+import validates that the ZIP contains `db.json` before it replaces `ecu.zip`
+and reloads the DDT4all catalog. Cancel the picker to leave the current files
+untouched.
 
 **Shared storage export** lists the DDT4all ECU backups (`workspace/ecu-backups`)
 and recordings/logs (`workspace`). **Copy to Downloads** writes a copy under
@@ -527,7 +541,7 @@ Validated in this environment:
   catalog load, 44-target scan (six virtual ECUs found with identities),
   BCM/Audio definitions, sessions, layout rendering, decoded values, button
   sends, write/readback at the codec level, backup files and the full unit
-  suite (54 tests with the archive supplied).
+  suite (58 tests with the archive supplied).
 - The head-unit wake regression was addressed: the manifest has no generic
   CDC class filters, SLCAN detection requires a CDC-ACM (class 2/subclass 2)
   interface or an explicit known id and explicitly ignores the `0424:4910`
@@ -540,6 +554,25 @@ Validated in this environment:
   streaming; the absolute canvas showed the Session Management and System
   Information layouts with yellow buttons, display values and inputs; a backup
   JSON and its matching TXT were deleted via the new confirmation dialog.
+- Optional direct storage access was added for head units whose DocumentsUI
+  reports large files as 0 B: the manifest declares READ/WRITE for Android 10
+  and older plus MANAGE_EXTERNAL_STORAGE, File explorer has a **Grant storage
+  access** action, and import/Save as fall back to the document's direct path
+  (Download, external storage and USB volumes). The compiled manifest and the
+  import/Save-as path resolution were checked; no external permission is
+  required for the normal SAF flow.
+- The diagnostic scan fixes were validated with new ISO-TP tests: a Classic
+  request now accepts a CAN-FD response frame, and two ResponsePending frames
+  extend the timeout per frame instead of hitting one overall deadline.
+- A direct-storage browser was added to File explorer for Internal storage,
+  Download and mounted USB volumes, bypassing the system document picker. It
+  uses All files access and imports `.zip`/`.dbc` directly from the chosen File.
+- Open with / Share import was added for `.zip` and `.dbc`: the manifest and
+  MainActivity accept `ACTION_VIEW` / `ACTION_SEND` streams, route the file
+  through the same validation/import path, and show the Files destination.
+  The permission UI now distinguishes **ALL FILES ACCESS**, **READ STORAGE**
+  (Android 12 Files and media) and **PICKER ONLY**, and `Grant storage access`
+  falls back to App info when the head unit has no All-files-access page.
 - The file explorer was validated on the API 34 emulator: the system file
   picker imported a `.dbc` and the 162 MB `ecu.zip` from the driver user's
   Downloads, the DBC loaded immediately and the DDT4all catalog reloaded;
@@ -604,12 +637,16 @@ Not validated here:
   The only DDT4all project metadata copied into the APK is the project-name
   and addressing JSON derived from the desktop tool.
 - Serviceable data is app-specific external files; it is removed on uninstall
-  unless you copy it out or back it up with adb. The file explorer copies
-  selected files in and copies backups/logs out to shared storage; it does not
-  grant the app broad access to unrelated user files.
-- Android's document picker and MediaStore Downloads are used for shared
-  storage. No `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE` or
-  `MANAGE_EXTERNAL_STORAGE` permission is declared.
+  unless you copy it out or back it up with adb.
+- Android's document picker and MediaStore Downloads are the normal shared
+  storage paths; they require no broad storage permission. The manifest also
+  declares optional `READ_EXTERNAL_STORAGE`/`WRITE_EXTERNAL_STORAGE` (Android 10
+  and older) and `MANAGE_EXTERNAL_STORAGE` (Android 11+). The app requests them
+  only when you tap **File explorer → Grant storage access**, for head units
+  whose DocumentsUI reports large Download/USB files as 0 B and for direct USB
+  writes. On Android 12, Files and media is recognized as read access; All
+  files access is the stronger separate grant. Those grants allow access to
+  shared files beyond the one-off SAF selection.
 
 ## More documentation
 

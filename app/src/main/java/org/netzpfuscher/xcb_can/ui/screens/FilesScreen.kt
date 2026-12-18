@@ -1,6 +1,10 @@
 package org.netzpfuscher.xcb_can.ui.screens
 
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -29,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
 import org.netzpfuscher.xcb_can.storage.FileEntry
@@ -52,11 +57,13 @@ import org.netzpfuscher.xcb_can.ui.theme.XcbColors
 @Composable
 fun FilesScreen(state: AppUiState, viewModel: AppViewModel) {
     val update = state.dbcUpdate
+    val context = LocalContext.current
     var showSaveLayout by rememberSaveable { mutableStateOf(false) }
     var pendingTraceDelete by remember { mutableStateOf<FileEntry?>(null) }
     var pendingBackupDelete by remember { mutableStateOf<FileEntry?>(null) }
     var pendingLayoutDelete by remember { mutableStateOf<SavedLayout?>(null) }
     var pendingExport by remember { mutableStateOf<FileEntry?>(null) }
+    var directPickerKind by remember { mutableStateOf<DirectFileKind?>(null) }
     val dbcPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.importDbcFromUri(uri)
     }
@@ -69,6 +76,39 @@ fun FilesScreen(state: AppUiState, viewModel: AppViewModel) {
         val pending = pendingExport
         pendingExport = null
         if (uri != null && pending != null) viewModel.saveFileToUri(pending.path, uri)
+    }
+    val allFilesLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { viewModel.refreshStorageAccess() }
+    val legacyStorageLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { viewModel.refreshStorageAccess() }
+    val requestReadStorageAccess: () -> Unit = {
+        legacyStorageLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
+    }
+    val requestStorageAccess: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val packageUri = Uri.parse("package:${context.packageName}")
+            val launched = runCatching {
+                allFilesLauncher.launch(SharedStorage.allFilesAccessSettingsIntent(context))
+            }.isSuccess || runCatching {
+                allFilesLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }.isSuccess || runCatching {
+                allFilesLauncher.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+            }.isSuccess
+            // A head unit without an All-files-access settings page falls back
+            // to the normal app-details page, where Permissions is reachable.
+            if (!launched) {
+                viewModel.refreshStorageAccess()
+            }
+        } else {
+            legacyStorageLauncher.launch(
+                arrayOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                )
+            )
+        }
     }
     LaunchedEffect(Unit) { viewModel.refreshWorkspace() }
     XcbScreenColumn {
@@ -95,6 +135,10 @@ fun FilesScreen(state: AppUiState, viewModel: AppViewModel) {
             state = state,
             onBrowseDbc = { dbcPicker.launch(arrayOf("*/*")) },
             onBrowseEcuArchive = { ecuPicker.launch(arrayOf("*/*")) },
+            onRequestStorageAccess = requestStorageAccess,
+            onRequestReadStorageAccess = requestReadStorageAccess,
+            onBrowseDirectDbc = { directPickerKind = DirectFileKind.DBC },
+            onBrowseDirectEcu = { directPickerKind = DirectFileKind.ECU },
         )
 
         SharedStorageExportSection(
@@ -354,6 +398,22 @@ fun FilesScreen(state: AppUiState, viewModel: AppViewModel) {
         SaveLayoutDialog(viewModel, onDismiss = { showSaveLayout = false })
     }
 
+    directPickerKind?.let { kind ->
+        DirectFilePickerDialog(
+            kind = kind,
+            allFilesAccess = state.allFilesAccess,
+            onDismiss = { directPickerKind = null },
+            onGrantAccess = requestStorageAccess,
+            onSelect = { file ->
+                directPickerKind = null
+                when (kind) {
+                    DirectFileKind.DBC -> viewModel.importDbcFromFile(file)
+                    DirectFileKind.ECU -> viewModel.importEcuArchiveFromFile(file)
+                }
+            },
+        )
+    }
+
     pendingBackupDelete?.let { entry ->
         AlertDialog(
             onDismissRequest = { pendingBackupDelete = null },
@@ -428,18 +488,77 @@ private fun FileExplorerSection(
     state: AppUiState,
     onBrowseDbc: () -> Unit,
     onBrowseEcuArchive: () -> Unit,
+    onRequestStorageAccess: () -> Unit,
+    onRequestReadStorageAccess: () -> Unit,
+    onBrowseDirectDbc: () -> Unit,
+    onBrowseDirectEcu: () -> Unit,
 ) {
     val transfer = state.fileImport
     SectionCard(
         title = "File explorer",
-        subtitle = "Browse shared storage with Android's file picker. No broad storage permission is used.",
+        subtitle = "Uses Android's document picker. Optional direct storage access adds a fallback for large Download/USB files.",
     ) {
         Text(
             text = "Open Downloads, Documents, a USB drive or another provider, then select a DBC or an ecu.zip. " +
-                "The selected file is copied into the app's xcb data folder. Nothing is read in place from shared storage.",
+                "The selected file is copied into the app's xcb data folder. Nothing is read in place from shared storage. " +
+                "If the picker still reports 0 B, you can also use the file manager's Open with / Share action and choose XCB CAN Studio.",
             style = MaterialTheme.typography.bodyMedium,
             color = XcbColors.TextDim,
         )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            StatusPill(
+                text = when {
+                    state.allFilesAccess -> "ALL FILES ACCESS"
+                    state.directStorageAccess -> "READ STORAGE"
+                    else -> "PICKER ONLY"
+                },
+                color = if (state.directStorageAccess) XcbColors.Good else XcbColors.TextMuted,
+            )
+            Text(
+                text = when {
+                    state.allFilesAccess -> "All files access is enabled. Large Download and USB files are read and written via their direct paths."
+                    state.directStorageAccess -> "Read storage is enabled. Download files can be tried through direct and MediaStore paths; direct USB writes still need All files access."
+                    else -> "Some head units report large files as 0 B in the picker. Grant storage access, or use the file manager's Open with / Share action."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (state.directStorageAccess) XcbColors.TextDim else XcbColors.Warn,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (!state.directStorageAccess) {
+            Spacer(Modifier.height(8.dp))
+            XcbActionButton(
+                text = "Grant storage access",
+                outlined = true,
+                enabled = !transfer.busy,
+                onClick = onRequestStorageAccess,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (Build.VERSION.SDK_INT in Build.VERSION_CODES.R..Build.VERSION_CODES.S_V2) {
+                Spacer(Modifier.height(8.dp))
+                XcbActionButton(
+                    text = "Request Files and media",
+                    outlined = true,
+                    enabled = !transfer.busy,
+                    onClick = onRequestReadStorageAccess,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else if (!state.allFilesAccess) {
+            Spacer(Modifier.height(8.dp))
+            XcbActionButton(
+                text = "Open All files access",
+                outlined = true,
+                enabled = !transfer.busy,
+                onClick = onRequestStorageAccess,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -461,8 +580,29 @@ private fun FileExplorerSection(
             )
         }
         Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            XcbActionButton(
+                text = "Browse DBC directly",
+                outlined = true,
+                enabled = !transfer.busy,
+                onClick = onBrowseDirectDbc,
+                modifier = Modifier.weight(1f),
+            )
+            XcbActionButton(
+                text = "Browse ecu.zip directly",
+                outlined = true,
+                enabled = !transfer.busy,
+                onClick = onBrowseDirectEcu,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
         Text(
-            text = "Imported DBC files appear under DBC definitions and are loaded immediately. " +
+            text = "Direct browse lists Internal storage, Download and mounted USB volumes without the system picker; grant All files access first if it shows no files. " +
+                "Imported DBC files appear under DBC definitions and are loaded immediately. " +
                 "An imported ECU archive replaces the app's ecu.zip and reloads the DDT4all catalog.",
             style = MaterialTheme.typography.bodySmall,
             color = XcbColors.TextDim,

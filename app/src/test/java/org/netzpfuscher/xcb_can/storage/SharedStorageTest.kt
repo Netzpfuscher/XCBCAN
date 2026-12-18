@@ -4,6 +4,7 @@ import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -56,6 +57,27 @@ class SharedStorageTest {
         val invalid = temp.newFile("invalid.zip")
         invalid.writeText("not a zip")
         assertThrows(IllegalStateException::class.java) { SharedStorage.validateDdt4allArchive(invalid) }
+    }
+
+    @Test
+    fun parsesExternalStorageDocumentIds() {
+        val primary = SharedStorage.parseExternalStorageDocumentId("primary:Download/ecu.zip")
+        assertEquals("primary", primary?.volume)
+        assertEquals("Download/ecu.zip", primary?.relative)
+        val raw = SharedStorage.parseExternalStorageDocumentId("raw:/storage/1A2B-3C4D/ecu.zip")
+        assertEquals("/storage/1A2B-3C4D/ecu.zip", raw?.absolute)
+        assertNull(SharedStorage.parseExternalStorageDocumentId("primary:"))
+        assertNull(SharedStorage.parseExternalStorageDocumentId(""))
+    }
+
+    @Test
+    fun parsesDownloadDocumentIds() {
+        val raw = SharedStorage.parseDownloadDocumentId("raw:/storage/emulated/10/Download/ecu.zip")
+        assertEquals("/storage/emulated/10/Download/ecu.zip", raw?.absolute)
+        val media = SharedStorage.parseDownloadDocumentId("msf:42")
+        assertEquals(42L, media?.mediaId)
+        assertNull(SharedStorage.parseDownloadDocumentId("msf:not-a-number"))
+        assertNull(SharedStorage.parseDownloadDocumentId("other:42"))
     }
 
     @Test

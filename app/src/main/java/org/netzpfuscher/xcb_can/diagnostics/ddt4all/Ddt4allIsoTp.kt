@@ -64,7 +64,10 @@ class Ddt4allIsoTp(
             val subscription = runCatching {
                 link.subscribeFrames(
                     filter = { frame ->
-                        frame.canId == rxId && frame.extended == options.ext && frame.fd == options.fdf
+                        // The responding ECU may use Classic or CAN-FD framing
+                        // independently of the request. Use the received frame's
+                        // own fd flag for SF/FC decoding instead of dropping it.
+                        frame.canId == rxId && frame.extended == options.ext
                     },
                     onFrame = { channel.trySend(it) },
                 )
@@ -72,7 +75,7 @@ class Ddt4allIsoTp(
             val collector = if (subscription == null) {
                 launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
                     link.frames.collect { frame ->
-                        if (frame.canId == rxId && frame.extended == options.ext && frame.fd == options.fdf) {
+                        if (frame.canId == rxId && frame.extended == options.ext) {
                             channel.trySend(frame)
                         }
                     }
@@ -82,10 +85,8 @@ class Ddt4allIsoTp(
             }
             try {
                 try {
-                    withTimeout(options.timeoutMs.coerceAtLeast(100).toLong()) {
-                        sendPdu(txId, rxId, pdu, options, channel)
-                        receiveLoop(txId, options, channel, acceptResponse)
-                    }
+                    sendPdu(txId, rxId, pdu, options, channel)
+                    receiveLoop(txId, options, channel, acceptResponse)
                 } catch (e: TimeoutCancellationException) {
                     throw IsoTpException("ISO-TP response timeout (${options.timeoutMs} ms) on 0x${rxId.toString(16).uppercase()}")
                 }
@@ -160,7 +161,10 @@ class Ddt4allIsoTp(
     ): ByteArray {
         var assembly: RxAssembly? = null
         while (true) {
-            val frame = channel.receive()
+            // Reset the response budget for every frame/ResponsePending. A
+            // single overall timeout incorrectly rejects slow multi-frame
+            // identification reads and 0x78 pending sequences.
+            val frame = withTimeout(options.timeoutMs.coerceAtLeast(100).toLong()) { channel.receive() }
             val data = frame.data
             if (data.isEmpty()) continue
             val pci = (data[0].toInt() and 0xFF) ushr 4

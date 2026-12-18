@@ -441,6 +441,16 @@ private fun Ddt4allScanRowView(row: Ddt4allScanRow, onSelect: (Ddt4allEcuSummary
                 )
             } else {
                 Text("No identification response", style = MaterialTheme.typography.labelSmall, color = XcbColors.TextDim, modifier = Modifier.padding(top = 4.dp))
+                row.error?.takeIf { it.isNotBlank() }?.let { error ->
+                    Text(
+                        error,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = XcbColors.Danger,
+                        modifier = Modifier.padding(top = 2.dp),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
             Text("Definitions at this address", style = MaterialTheme.typography.labelMedium, color = XcbColors.TextMuted)

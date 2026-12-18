@@ -71,7 +71,9 @@ This document replaces the earlier "adding DDT4all later" extension plan.
   `ecu.zip` stops the DDT4all session, closes the old catalog, replaces the
   archive, clears selected ECU/layout state and reloads the catalog. **Shared
   storage export** copies ECU backups and logs to `Download/XCB CAN Studio` or
-  any shared folder with **Save as…**. No broad storage permission is used.
+  any shared folder with **Save as…**. The SAF path needs no broad storage
+  permission; optional direct storage, MediaStore and Open with / Share paths
+  add fallbacks for large Download/USB files whose picker metadata reports 0 B.
 
 ## Getting started
 
@@ -292,7 +294,7 @@ With a real archive available, the optional tests can be enabled:
 XCB_DDT4ALL_ZIP=/path/to/ecu.zip ./gradlew :app:testDebugUnitTest
 ```
 
-The full suite currently runs 54 tests with the archive supplied. New DDT4all
+The full suite currently runs 58 tests with the archive supplied. New DDT4all
 coverage:
 
 - 700 decode, 500 encode and 150 request-build reference cases
@@ -334,6 +336,9 @@ The implementation was exercised on the API 34 automotive emulator against the
   and DoIP definitions are excluded from the usable list.
 - The DDT4all tab uses the adapter's already-running bitrate and bus mode; it
   never changes bit timing or restarts the bus.
+- The identification sequence sends `10 01` before the legacy fallback, accepts
+  Classic/CAN-FD response frames independently of the request format, and uses
+  a per-frame response timeout so `0x78`/multi-frame reads are not cut short.
 - The rendered canvas reproduces absolute positions, colours, labels, display
   cells, inputs, buttons and `::pic` images, but uses Android font rendering
   and may differ in exact desktop font metrics. The compact-row fallback

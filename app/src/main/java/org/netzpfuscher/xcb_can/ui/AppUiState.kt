@@ -126,6 +126,8 @@ data class AppUiState(
     val backupFiles: List<FileEntry> = emptyList(),
     val fileImport: FileTransferUi = FileTransferUi(),
     val fileExport: FileTransferUi = FileTransferUi(),
+    val directStorageAccess: Boolean = false,
+    val allFilesAccess: Boolean = false,
     val trace: CanTrace? = null,
     val traceError: String? = null,
     val traceLoading: Boolean = false,

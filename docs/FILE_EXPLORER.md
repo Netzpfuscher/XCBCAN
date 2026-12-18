@@ -11,8 +11,8 @@ The **File explorer** card uses Android's Storage Access Framework:
 - **Select ecu.zip…** opens the same picker.
 
 The picker can browse Downloads, Documents, USB storage and any other provider
-installed on the device. No broad storage permission is requested; access is
-granted only to the file the user selects.
+installed on the device. The SAF path needs no broad storage permission;
+access is granted only to the file the user selects.
 
 The selected file is copied into the app's own `xcb/` folder:
 
@@ -70,12 +70,32 @@ confirmation.
 
 ## Permissions and storage model
 
-- No `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE` or
-  `MANAGE_EXTERNAL_STORAGE` permission is declared.
-- Imports use the one-off URI permission from the system file picker.
-- Exports use `MediaStore.Downloads` (Android 10+) or the system
-  CreateDocument picker.
-- The app still has no broad view of unrelated shared files.
+- Normal imports and Save as use the one-off SAF URI permission; no broad
+  storage permission is needed for that path.
+- On Android 12, `READ_EXTERNAL_STORAGE` ("Files and media") is recognized as
+  storage access and enables direct/MediaStore read attempts. `MANAGE_EXTERNAL_STORAGE`
+  ("All files access") remains a separate, stronger grant needed for direct USB
+  writes.
+- **Browse DBC directly** / **Browse ecu.zip directly** open an in-app
+  filesystem browser for Internal storage, Download and mounted USB volumes.
+  It bypasses the system picker and requires All files access; `.dbc`/`.zip`
+  files selected there are imported from the direct `File`.
+- The file manager's **Open with / Share** action is a separate import path:
+  `ACTION_VIEW`/`ACTION_SEND` receive the file manager's own one-off URI grant
+  and do not depend on the system document picker or All files access.
+- The manifest also declares `READ_EXTERNAL_STORAGE`/`WRITE_EXTERNAL_STORAGE`
+  for Android 10 and older and `MANAGE_EXTERNAL_STORAGE` for Android 11+, but
+  they are only requested when the user taps **Grant storage access**.
+- With direct access granted, a selected Download/USB document is resolved
+  back to its filesystem path (external-storage document ids, Downloads
+  `raw:`/`msf:` ids, MediaStore file ids, or a bounded name search on mounted
+  volumes) and copied directly when the provider reports 0 B / an empty stream.
+- A selected file whose picker stream is empty is also tried through
+  MediaStore by display name (`Downloads` / `Files` collections).
+- The same direct-path fallback is used for the **Save as…** destination so a
+  large backup/log can be written to a USB flash drive even when the provider
+  misreports the file.
+- Without the optional grant, the app still uses only SAF and MediaStore.
 
 
 ## Validation
@@ -95,6 +115,10 @@ build:
 - **Save as…** wrote a `.candump` file to the driver user's Download folder.
 - **Save log** in the DDT4all tab produced a `.log` in the workspace, and the
   export section listed it.
+- The **Open with / Share** intent filters were compiled and the import
+  dispatch was exercised with a 162 MB `.zip` content URI; the permission UI
+  was tested in the All-files-access state. The READ-only state uses the
+  Android 11-12 code path and cannot be granted on the API 34 test image.
 - The ECU backup **Delete** button was exercised on the `.json` backup file
   with the confirmation dialog; the JSON and matching TXT disappeared from the
   export list.

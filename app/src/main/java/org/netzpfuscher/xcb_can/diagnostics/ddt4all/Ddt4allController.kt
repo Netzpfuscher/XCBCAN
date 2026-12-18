@@ -884,7 +884,8 @@ class Ddt4allController(
                         val virtual = virtualAddresses.contains(target.txId to target.rxId)
                         if (responded) {
                             if (virtual) log("info", "Virtual ECU responded at 0x${target.txId.toString(16).uppercase()} → 0x${target.rxId.toString(16).uppercase()}")
-                            val identity = identifyTarget(uds, target, protocol)
+                            val identification = identifyTarget(uds, target, protocol)
+                            val identity = identification.identity
                             val matches = target.ecus.map { ecu ->
                                 val result = catalog.matchEcuIdentity(ecu.href, identity, car)
                                 when {
@@ -899,6 +900,7 @@ class Ddt4allController(
                                 virtual = virtual,
                                 identity = identity,
                                 matches = matches,
+                                error = identification.error,
                                 elapsedMs = elapsed,
                             )
                             _state.update { it.copy(scanResults = it.scanResults + row) }
@@ -924,39 +926,61 @@ class Ddt4allController(
         _state.update { it.copy(scanning = false) }
     }
 
+    private data class IdentifyAttempt(
+        val identity: Ddt4allIdentity? = null,
+        val error: String? = null,
+    )
+
+    /**
+     * Mirrors the desktop/JS identification sequence: UDS 10 03 + four DIDs,
+     * always returning to the default session before trying the legacy
+     * 10 C0 / 21 80 path. The old implementation only sent 10 01 when all
+     * four DIDs parsed successfully, leaving partially supported ECUs in the
+     * extended session and making the legacy fallback fail.
+     */
     private suspend fun identifyTarget(
         uds: Ddt4allUdsClient,
         target: Ddt4allScanTarget,
         protocol: Ddt4allProtocol,
-    ): Ddt4allIdentity? {
+    ): IdentifyAttempt {
         val options = scanOptions(target, protocol).copy(timeoutMs = 1500)
-        val raw = mutableMapOf<String, ByteArray>()
+        var udsError: String? = null
+        var parsed: Ddt4allIdentity? = null
         try {
             uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x10, 0x03), options)
-            raw["diag"] = uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x22, 0xF1.toByte(), 0xA0.toByte()), options)
-            raw["supplier"] = uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x22, 0xF1.toByte(), 0x8A.toByte()), options)
-            raw["soft"] = uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x22, 0xF1.toByte(), 0x94.toByte()), options)
-            raw["version"] = uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x22, 0xF1.toByte(), 0x95.toByte()), options)
-            val parsed = Ddt4allIdentityMatcher.parseUds(raw["diag"], raw["supplier"], raw["soft"], raw["version"])
-            if (parsed != null) {
-                runCatching { uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x10, 0x01), options) }
-                return parsed
-            }
+            val diag = uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x22, 0xF1.toByte(), 0xA0.toByte()), options)
+            val supplier = uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x22, 0xF1.toByte(), 0x8A.toByte()), options)
+            val soft = uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x22, 0xF1.toByte(), 0x94.toByte()), options)
+            val version = uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x22, 0xF1.toByte(), 0x95.toByte()), options)
+            parsed = Ddt4allIdentityMatcher.parseUds(diag, supplier, soft, version)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            // Fall through to the legacy identification.
+        } catch (e: Exception) {
+            udsError = e.message
+        } finally {
+            // Same behavior as the JS scan-identify finally block: return to
+            // default before the legacy fallback, even if a DID failed.
+            runCatching { uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x10, 0x01), options) }
         }
-        runCatching { uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x10, 0xC0.toByte()), options) }
+        if (parsed != null) return IdentifyAttempt(identity = parsed)
+
+        var legacyError: String? = null
+        runCatching {
+            uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x10, 0xC0.toByte()), options)
+        }.onFailure { legacyError = it.message }
         val legacy = try {
             uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x21, 0x80.toByte()), options)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (legacyError == null) legacyError = e.message
             null
+        } finally {
+            runCatching { uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x10, 0x81.toByte()), options) }
         }
-        runCatching { uds.rawRequest(target.txId, target.rxId, byteArrayOf(0x10, 0x81.toByte()), options) }
-        return legacy?.let { Ddt4allIdentityMatcher.parseLegacy(it) }
+        val parsedLegacy = Ddt4allIdentityMatcher.parseLegacy(legacy)
+        if (parsedLegacy != null) return IdentifyAttempt(identity = parsedLegacy)
+        return IdentifyAttempt(error = udsError ?: legacyError)
     }
 
     private fun fitOrder(kind: String): Int = when (kind) {
