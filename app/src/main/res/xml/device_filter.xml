@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      The MCS/ElmueSoft Slcan 2.5 reports device class 02/02/00 while its
+      communication interface is 02/02/01. Match the class/subclass without a
+      protocol so the filter is valid whether the head unit's matcher looks at
+      the device descriptor or at the interface descriptor.
+    -->
+    <usb-device class="2" subclass="2" />
+    <!-- Some CDC-ACM implementations only advertise the data interface. -->
+    <usb-device class="10" />
+
+    <!-- Known CANable/STM32 virtual COM port. -->
+    <usb-device vendor-id="1155" product-id="22336" />
+
+    <!-- MCS Slcan 2.5 by ElmueSoft (16d0:117e), observed on the test unit. -->
+    <usb-device vendor-id="5840" product-id="4478" />
+
+    <!-- CANable Candlelight / gs_usb (1d50:606f). The head unit rejects the
+         CDC-ACM SLCAN build but accepts this vendor-specific interface. -->
+    <usb-device vendor-id="7504" product-id="24687" />
+</resources>
