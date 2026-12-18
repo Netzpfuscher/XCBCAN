@@ -39,6 +39,13 @@ class SlcanSession(
 
     private val _frames = MutableSharedFlow<CanFrame>(extraBufferCapacity = 4096)
     override val frames: SharedFlow<CanFrame> = _frames
+    private val frameHub = FrameSubscriptionHub()
+
+    override fun subscribeFrames(
+        filter: (CanFrame) -> Boolean,
+        onFrame: (CanFrame) -> Unit,
+    ): AutoCloseable = frameHub.subscribe(filter, onFrame)
+
     private val _status = MutableStateFlow(LinkStatus())
     override val status: StateFlow<LinkStatus> = _status
 
@@ -339,6 +346,7 @@ class SlcanSession(
         val frame = SlcanCodec.parseFrame(line, (now - startEpochSec).coerceAtLeast(0.0), now) ?: return
         if (streaming) {
             _frames.tryEmit(frame)
+            frameHub.dispatch(frame)
         }
     }
 

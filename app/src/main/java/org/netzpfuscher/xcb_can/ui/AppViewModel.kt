@@ -2,6 +2,7 @@ package org.netzpfuscher.xcb_can.ui
 
 import android.app.Application
 import android.hardware.usb.UsbDevice
+import android.net.Uri
 import android.hardware.usb.UsbManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
@@ -51,10 +52,12 @@ import org.netzpfuscher.xcb_can.core.parseCanIdOrNull
 import org.netzpfuscher.xcb_can.diagnostics.DiagnosticsAvailability
 import org.netzpfuscher.xcb_can.diagnostics.DiagnosticsModule
 import org.netzpfuscher.xcb_can.diagnostics.DiagnosticsRuntime
+import org.netzpfuscher.xcb_can.diagnostics.ddt4all.Ddt4allController
 import org.netzpfuscher.xcb_can.recording.TraceRecorder
 import org.netzpfuscher.xcb_can.storage.GitHubDbcUpdater
 import org.netzpfuscher.xcb_can.storage.MarkerPresetStore
 import org.netzpfuscher.xcb_can.storage.SavedLayout
+import org.netzpfuscher.xcb_can.storage.SharedStorage
 import org.netzpfuscher.xcb_can.storage.SavedSignalCard
 import org.netzpfuscher.xcb_can.storage.SignalCardMode
 import org.netzpfuscher.xcb_can.transport.AdapterInfo
@@ -88,6 +91,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     )
     val state: StateFlow<AppUiState> = _state.asStateFlow()
+
+    val ddt4allController = Ddt4allController(
+        catalog = app.ddt4allCatalog,
+        scope = viewModelScope,
+        linkProvider = { currentSession },
+        fdEnabledProvider = { _state.value.adapter.config.enableFd },
+        backupDir = app.paths.backupDir,
+    )
 
     @Volatile
     private var currentSession: CanSession? = null
@@ -199,8 +210,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val traces = withContext(Dispatchers.IO) { paths.traceEntries() }
             val dbcs = withContext(Dispatchers.IO) { paths.dbcEntries() }
+            val backups = withContext(Dispatchers.IO) { paths.backupEntries() }
             _state.update {
-                it.copy(traceFiles = traces, dbcFiles = dbcs, paths = paths.summary())
+                it.copy(
+                    traceFiles = traces,
+                    backupFiles = backups,
+                    dbcFiles = dbcs,
+                    paths = paths.summary(),
+                )
             }
             if (loadDefaultDbc && _state.value.dbc == null) {
                 val default = paths.defaultDbc()
@@ -212,7 +229,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun refreshTraceFiles() {
         viewModelScope.launch {
             val traces = withContext(Dispatchers.IO) { paths.traceEntries() }
-            _state.update { it.copy(traceFiles = traces) }
+            val backups = withContext(Dispatchers.IO) { paths.backupEntries() }
+            _state.update { it.copy(traceFiles = traces, backupFiles = backups) }
         }
     }
 
@@ -246,6 +264,209 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(dbcUpdate = DbcUpdateUi(lastError = "Download failed: $message"))
                 }
                 toast("DBC download failed: $message", error = true)
+            }
+        }
+    }
+
+    fun importDbcFromUri(uri: Uri) {
+        if (_state.value.fileImport.busy) return
+        _state.update { it.copy(fileImport = FileTransferUi(busy = true, message = "Copying DBC…")) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val resolver = app.contentResolver
+                    val display = SharedStorage.displayName(resolver, uri) ?: "imported.dbc"
+                    val name = SharedStorage.safeFileName(display, "imported.dbc", ".dbc")
+                    val target = File(paths.root, name)
+                    val temp = File(paths.root, ".import-${System.nanoTime()}.tmp")
+                    try {
+                        SharedStorage.copyUriToFile(resolver, uri, temp)
+                        val parsed = DbcParser.parse(temp.readText())
+                        val database = parsed.database
+                        if (database == null || database.messages.isEmpty()) {
+                            error("No DBC messages found in the selected file")
+                        }
+                        SharedStorage.replaceFile(temp, target)
+                        target
+                    } finally {
+                        temp.delete()
+                    }
+                }
+            }
+            result.onSuccess { file ->
+                refreshFiles()
+                loadDbcNow(file, silent = true)
+                _state.update {
+                    it.copy(
+                        fileImport = FileTransferUi(message = "Imported ${file.name} into app data and loaded it"),
+                    )
+                }
+                toast("DBC imported: ${file.name}")
+            }.onFailure { error ->
+                val message = error.message ?: error.javaClass.simpleName
+                _state.update { it.copy(fileImport = FileTransferUi(error = "DBC import failed: $message")) }
+                toast("DBC import failed: $message", error = true)
+            }
+        }
+    }
+
+    fun importEcuArchiveFromUri(uri: Uri) {
+        if (_state.value.fileImport.busy) return
+        _state.update { it.copy(fileImport = FileTransferUi(busy = true, message = "Copying ecu.zip…")) }
+        viewModelScope.launch {
+            val temp = File(paths.root, ".ecu-import-${System.nanoTime()}.zip")
+            val validated = withContext(Dispatchers.IO) {
+                runCatching {
+                    SharedStorage.copyUriToFile(app.contentResolver, uri, temp)
+                    SharedStorage.validateDdt4allArchive(temp)
+                }
+            }
+            if (validated.isFailure) {
+                temp.delete()
+                val message = validated.exceptionOrNull()?.message ?: "Unknown error"
+                _state.update { it.copy(fileImport = FileTransferUi(error = "ECU archive import failed: $message")) }
+                toast("ECU archive import failed: $message", error = true)
+                return@launch
+            }
+            ddt4allController.prepareForArchiveReplace()
+            val replaced = withContext(Dispatchers.IO) {
+                runCatching { SharedStorage.replaceFile(temp, paths.ecuZip) }
+            }
+            temp.delete()
+            if (replaced.isFailure) {
+                ddt4allController.reloadArchive()
+                val message = replaced.exceptionOrNull()?.message ?: "Unknown error"
+                _state.update { it.copy(fileImport = FileTransferUi(error = "Could not replace ecu.zip: $message")) }
+                toast("ECU archive import failed: $message", error = true)
+                return@launch
+            }
+            ddt4allController.reloadArchive()
+            refreshFiles()
+            refreshDiagnostics()
+            val size = paths.ecuZip.length()
+            _state.update {
+                it.copy(
+                    fileImport = FileTransferUi(
+                        message = "Imported ecu.zip (${formatBytes(size)}) into app data",
+                    ),
+                )
+            }
+            toast("ECU archive imported")
+        }
+    }
+
+    fun copyToDownloads(path: String) {
+        if (_state.value.fileExport.busy) return
+        val source = File(path)
+        _state.update {
+            it.copy(fileExport = FileTransferUi(busy = true, message = "Copying ${source.name} to Downloads…"))
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { SharedStorage.copyToDownloads(app.contentResolver, source) }
+            }
+            result.onSuccess {
+                val relative = SharedStorage.downloadsRelativePath()
+                _state.update {
+                    it.copy(
+                        fileExport = FileTransferUi(
+                            message = "Copied ${source.name} to $relative",
+                        ),
+                    )
+                }
+                toast("Copied ${source.name} to Downloads")
+            }.onFailure { error ->
+                val message = error.message ?: error.javaClass.simpleName
+                _state.update { it.copy(fileExport = FileTransferUi(error = "Copy failed: $message")) }
+                toast("Copy to Downloads failed: $message", error = true)
+            }
+        }
+    }
+
+    fun copyAllToDownloads() {
+        if (_state.value.fileExport.busy) return
+        val files = (_state.value.backupFiles + _state.value.traceFiles)
+            .map { File(it.path) }
+            .filter { it.isFile }
+            .distinctBy { it.absolutePath }
+        if (files.isEmpty()) {
+            _state.update { it.copy(fileExport = FileTransferUi(error = "There are no backups or logs to copy")) }
+            return
+        }
+        _state.update {
+            it.copy(fileExport = FileTransferUi(busy = true, message = "Copying ${files.size} file(s) to Downloads…"))
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                var ok = 0
+                val failures = mutableListOf<String>()
+                for (file in files) {
+                    runCatching { SharedStorage.copyToDownloads(app.contentResolver, file) }
+                        .onSuccess { ok++ }
+                        .onFailure { failures.add("${file.name}: ${it.message ?: it.javaClass.simpleName}") }
+                }
+                Triple(ok, files.size, failures)
+            }
+            val (ok, total, failures) = result
+            if (failures.isEmpty()) {
+                _state.update {
+                    it.copy(
+                        fileExport = FileTransferUi(
+                            message = "Copied $ok file(s) to ${SharedStorage.downloadsRelativePath()}",
+                        ),
+                    )
+                }
+                toast("Copied $ok file(s) to Downloads")
+            } else {
+                val message = "Copied $ok of $total file(s); " +
+                    failures.take(3).joinToString("; ") +
+                    if (failures.size > 3) " (+${failures.size - 3} more)" else ""
+                _state.update { it.copy(fileExport = FileTransferUi(error = message)) }
+                toast("Shared storage export finished with errors", error = true)
+            }
+        }
+    }
+
+    fun saveDdt4allLog() {
+        val logs = ddt4allController.state.value.logs
+        if (logs.isEmpty()) {
+            toast("No DDT4all log to save", error = true)
+            return
+        }
+        val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())
+        val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
+        val content = logs.joinToString("\n") { entry ->
+            "${timeFormat.format(Date(entry.epochMs))} [${entry.level}] ${entry.message}"
+        } + "\n"
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                File(paths.workspace, "ddt4all-log-$stamp.log").apply { writeText(content) }
+            }
+            refreshFiles()
+            toast("DDT4all log saved: ${file.name}")
+        }
+    }
+
+    fun saveFileToUri(path: String, uri: Uri) {
+        if (_state.value.fileExport.busy) return
+        val source = File(path)
+        _state.update {
+            it.copy(fileExport = FileTransferUi(busy = true, message = "Saving ${source.name}…"))
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    SharedStorage.copyFileToUri(app.contentResolver, source, uri)
+                    SharedStorage.displayName(app.contentResolver, uri) ?: source.name
+                }
+            }
+            result.onSuccess { savedName ->
+                _state.update { it.copy(fileExport = FileTransferUi(message = "Saved $savedName")) }
+                toast("Saved $savedName")
+            }.onFailure { error ->
+                val message = error.message ?: error.javaClass.simpleName
+                _state.update { it.copy(fileExport = FileTransferUi(error = "Save failed: $message")) }
+                toast("Save failed: $message", error = true)
             }
         }
     }
@@ -288,6 +509,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }.onFailure { error ->
             _state.update { it.copy(dbcError = error.message) }
             toast("Cannot read DBC: ${error.message}", error = true)
+        }
+    }
+
+    fun deleteBackup(path: String) {
+        val file = File(path)
+        val target = runCatching { file.canonicalFile }.getOrNull()
+        val backupDir = runCatching { paths.backupDir.canonicalFile }.getOrNull()
+        if (target == null || backupDir == null || target.parentFile != backupDir ||
+            file.extension.lowercase(Locale.US) !in setOf("json", "txt")
+        ) {
+            toast("Only DDT4all ECU backups can be deleted here", error = true)
+            return
+        }
+        val baseName = file.nameWithoutExtension
+        viewModelScope.launch {
+            val removed = withContext(Dispatchers.IO) {
+                listOf("json", "txt").sumOf { extension ->
+                    val candidate = File(backupDir, "$baseName.$extension")
+                    val canonical = runCatching { candidate.canonicalFile }.getOrNull()
+                    if (canonical != null && canonical.parentFile == backupDir && canonical.isFile) {
+                        if (canonical.delete()) 1 else 0
+                    } else {
+                        0
+                    }
+                }
+            }
+            if (removed == 0) {
+                toast("Cannot delete ${file.name}", error = true)
+                return@launch
+            }
+            refreshTraceFiles()
+            toast("Deleted $baseName backup")
         }
     }
 
@@ -572,14 +825,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * tab.
      */
     fun onUsbAttached(device: UsbDevice?) {
+        // Do not navigate for an unrelated USB device (or a built-in NCM/IAP
+        // bridge that re-enumerates when a head unit wakes). The manifest
+        // filter is explicit, but guard the case where the activity is already
+        // running and receives the attach intent directly.
+        val isCandlelight = device != null && UsbSerialSupport.isCandlelightDevice(device)
+        val isSlcan = device != null && UsbSerialSupport.isSlcanDevice(device)
+        if (!isCandlelight && !isSlcan) {
+            refreshUsbDevices()
+            return
+        }
         val adapter = _state.value.adapter
         if (adapter.connected || adapter.connecting || adapter.permissionPending) {
             refreshUsbDevices()
             return
         }
         val kind = when {
-            device != null && UsbSerialSupport.isCandlelightDevice(device) -> AdapterKind.USB_CANDLELIGHT
-            device != null && UsbSerialSupport.isSlcanDevice(device) -> AdapterKind.USB_SLCAN
+            isCandlelight -> AdapterKind.USB_CANDLELIGHT
+            isSlcan -> AdapterKind.USB_SLCAN
             else -> adapter.kind
         }
         if (kind != adapter.kind) {
@@ -1344,6 +1607,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         stopPlayback()
+        ddt4allController.close()
         markerPresetSaveJob?.cancel()
         frameJob?.cancel()
         statusJob?.cancel()

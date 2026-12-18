@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,7 +56,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,10 +70,12 @@ import org.netzpfuscher.xcb_can.core.TraceFormat
 import org.netzpfuscher.xcb_can.ui.components.StatusPill
 import org.netzpfuscher.xcb_can.ui.components.XcbSegmentedOptions
 import org.netzpfuscher.xcb_can.ui.screens.AdapterScreen
+import org.netzpfuscher.xcb_can.ui.screens.BatteryScreen
+import org.netzpfuscher.xcb_can.ui.screens.Ddt4allScreen
 import org.netzpfuscher.xcb_can.ui.screens.FilesScreen
 import org.netzpfuscher.xcb_can.ui.screens.LiveScreen
+import org.netzpfuscher.xcb_can.ui.screens.MarkerPresetsScreen
 import org.netzpfuscher.xcb_can.ui.screens.SignalsScreen
-import org.netzpfuscher.xcb_can.ui.screens.ToolsScreen
 import org.netzpfuscher.xcb_can.ui.theme.XcbColors
 import org.netzpfuscher.xcb_can.ui.theme.XcbTheme
 
@@ -186,7 +193,9 @@ private fun DestinationContent(state: AppUiState, viewModel: AppViewModel) {
         Destination.SIGNALS -> SignalsScreen(state, viewModel)
         Destination.FILES -> FilesScreen(state, viewModel)
         Destination.ADAPTER -> AdapterScreen(state, viewModel)
-        Destination.TOOLS -> ToolsScreen(state, viewModel)
+        Destination.BATTERY -> BatteryScreen(state, viewModel)
+        Destination.MARKERS -> MarkerPresetsScreen(state, viewModel)
+        Destination.DDT4ALL -> Ddt4allScreen(viewModel)
     }
 }
 
@@ -331,7 +340,36 @@ private fun iconFor(destination: Destination): ImageVector = when (destination) 
     Destination.SIGNALS -> Icons.AutoMirrored.Filled.List
     Destination.FILES -> Icons.Filled.Info
     Destination.ADAPTER -> Icons.Filled.Settings
-    Destination.TOOLS -> Icons.Filled.Build
+    Destination.BATTERY -> BatteryFullIcon
+    Destination.MARKERS -> Icons.Filled.Star
+    Destination.DDT4ALL -> Icons.Filled.Build
+}
+
+private val BatteryFullIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "BatteryFull",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(15.67f, 4f)
+            horizontalLineTo(14f)
+            verticalLineTo(2f)
+            horizontalLineTo(10f)
+            verticalLineTo(4f)
+            horizontalLineTo(8.33f)
+            curveTo(7.6f, 4f, 7f, 4.6f, 7f, 5.33f)
+            verticalLineTo(20.66f)
+            curveTo(7f, 21.4f, 7.6f, 22f, 8.33f, 22f)
+            horizontalLineTo(15.67f)
+            curveTo(16.4f, 22f, 17f, 21.4f, 17f, 20.67f)
+            verticalLineTo(5.33f)
+            curveTo(17f, 4.6f, 16.4f, 4f, 15.67f, 4f)
+            close()
+        }
+    }.build()
 }
 
 @Composable

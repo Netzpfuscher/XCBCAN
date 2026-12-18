@@ -1,22 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!--
-      The MCS/ElmueSoft Slcan 2.5 reports device class 02/02/00 while its
-      communication interface is 02/02/01. Match the class/subclass without a
-      protocol so the filter is valid whether the head unit's matcher looks at
-      the device descriptor or at the interface descriptor.
-    -->
-    <usb-device class="2" subclass="2" />
-    <!-- Some CDC-ACM implementations only advertise the data interface. -->
-    <usb-device class="10" />
+      Only explicit, known CAN adapters are listed here. Keep generic CDC
+      class filters out of this file: head units can expose built-in CDC
+      devices (for example the Microchip 0424:4910 NCM/IAP bridge) and would
+      otherwise launch the app every time the USB stack re-enumerates on wake.
+      Unknown CDC-ACM adapters can still be selected manually on Adapter.
 
-    <!-- Known CANable/STM32 virtual COM port. -->
+      The MCS Slcan 2.5 reports device class 02/02/00 and interface 02/02/01,
+      so its explicit 16d0:117e id is the reliable match. The other ids are
+      known CDC-ACM/VCP and Candlelight CANable adapters.
+    -->
+
+    <!-- STM32 virtual COM port used by CDC-ACM Slcan builds. -->
     <usb-device vendor-id="1155" product-id="22336" />
 
-    <!-- MCS Slcan 2.5 by ElmueSoft (16d0:117e), observed on the test unit. -->
+    <!-- MCS Slcan 2.5 by ElmueSoft (16d0:117e). -->
     <usb-device vendor-id="5840" product-id="4478" />
 
-    <!-- CANable Candlelight / gs_usb (1d50:606f). The head unit rejects the
-         CDC-ACM SLCAN build but accepts this vendor-specific interface. -->
+    <!-- CANable Candlelight / gs_usb (1d50:606f). -->
     <usb-device vendor-id="7504" product-id="24687" />
 </resources>

@@ -78,12 +78,35 @@ object UsbSerialSupport {
             .sortedBy { it.deviceName }
     }
 
-    fun isSlcanDevice(device: UsbDevice): Boolean =
-        (0 until device.interfaceCount).any { index ->
+    fun isSlcanDevice(device: UsbDevice): Boolean {
+        if (isIgnoredUsbBridge(device.vendorId, device.productId)) return false
+        if (isKnownSlcanDevice(device.vendorId, device.productId)) return true
+        return (0 until device.interfaceCount).any { index ->
             val iface = device.getInterface(index)
-            iface.interfaceClass == UsbConstants.USB_CLASS_COMM ||
-                iface.interfaceClass == UsbConstants.USB_CLASS_CDC_DATA
+            isCdcAcmInterface(iface.interfaceClass, iface.interfaceSubclass)
         }
+    }
+
+    /**
+     * SLCAN adapters present a CDC-ACM communications interface (class 02,
+     * subclass 02). NCM (02/13), CDC data-only interfaces and vendor IAP
+     * bridges are not SLCAN, even though the old broad class match accepted
+     * them.
+     */
+    internal fun isCdcAcmInterface(interfaceClass: Int, interfaceSubclass: Int): Boolean =
+        interfaceClass == UsbConstants.USB_CLASS_COMM && interfaceSubclass == 2
+
+    internal fun isKnownSlcanDevice(vendorId: Int, productId: Int): Boolean =
+        (vendorId == 0x16D0 && productId == 0x117E) ||
+            (vendorId == 0x0483 && productId == 0x5740)
+
+    /**
+     * Microchip USB49xx NCM/IAP bridge exposed internally by some head units.
+     * It is not a CAN adapter and must never launch the app or appear in the
+     * SLCAN device list.
+     */
+    internal fun isIgnoredUsbBridge(vendorId: Int, productId: Int): Boolean =
+        vendorId == 0x0424 && productId == 0x4910
 
     /**
      * Candlelight firmware enumerates as a vendor-specific interface, not as

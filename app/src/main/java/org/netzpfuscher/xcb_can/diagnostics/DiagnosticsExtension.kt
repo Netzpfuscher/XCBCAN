@@ -39,22 +39,24 @@ interface DiagnosticsModule {
 class DiagnosticsUnavailableException(message: String) : Exception(message)
 
 /**
- * Placeholder with the final integration identity. It advertises exactly what
- * is missing instead of shipping a half-working native DDT4all renderer.
- * Implement [DiagnosticsModule] under this id and register it in the app.
+ * Registry entry for the native DDT4all implementation. The DDT4all destination owns
+ * the controller directly; this module reports whether an ECU archive is
+ * installed for callers that use the diagnostics registry.
  */
 object Ddt4allModule : DiagnosticsModule {
     override val id = "ddt4all"
     override val displayName = "DDT4all diagnostics"
-    override val description = "ECU definitions from ecu.zip, shared flows, screen layouts and backups."
+    override val description = "ECU definitions from ecu.zip, layouts, ISO-TP/UDS sessions, scan and virtual ECUs."
 
     override suspend fun availability(runtime: DiagnosticsRuntime): DiagnosticsAvailability =
-        DiagnosticsAvailability.Unavailable(
-            "Not ported in this build. Reserved data paths: ${runtime.paths.ecuZip.absolutePath}"
-        )
+        if (runtime.paths.ecuZip.isFile) {
+            DiagnosticsAvailability.Available
+        } else {
+            DiagnosticsAvailability.Unavailable("Missing ${runtime.paths.ecuZip.absolutePath}")
+        }
 
     override suspend fun open(runtime: DiagnosticsRuntime): DiagnosticsSession =
-        throw DiagnosticsUnavailableException("DDT4all is not implemented in this build")
+        throw DiagnosticsUnavailableException("Open DDT4all to use the DDT4all controller")
 }
 
 class DiagnosticsRegistry(modules: List<DiagnosticsModule> = listOf(Ddt4allModule)) {

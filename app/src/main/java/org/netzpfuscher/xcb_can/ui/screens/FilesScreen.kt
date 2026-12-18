@@ -1,8 +1,9 @@
 package org.netzpfuscher.xcb_can.ui.screens
 
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,9 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -22,6 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,15 +31,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
-import org.netzpfuscher.xcb_can.core.TraceFormat
 import org.netzpfuscher.xcb_can.storage.FileEntry
 import org.netzpfuscher.xcb_can.storage.SavedLayout
+import org.netzpfuscher.xcb_can.storage.SharedStorage
 import org.netzpfuscher.xcb_can.storage.SignalCardMode
 import org.netzpfuscher.xcb_can.ui.AppUiState
 import org.netzpfuscher.xcb_can.ui.AppViewModel
 import org.netzpfuscher.xcb_can.ui.Destination
 import org.netzpfuscher.xcb_can.ui.components.KeyValueRow
-import org.netzpfuscher.xcb_can.ui.components.PathLine
 import org.netzpfuscher.xcb_can.ui.components.SectionCard
 import org.netzpfuscher.xcb_can.ui.components.StatusPill
 import org.netzpfuscher.xcb_can.ui.components.XcbActionButton
@@ -48,7 +47,6 @@ import org.netzpfuscher.xcb_can.ui.components.XcbSwitchRow
 import org.netzpfuscher.xcb_can.ui.formatBytes
 import org.netzpfuscher.xcb_can.ui.formatDate
 import org.netzpfuscher.xcb_can.ui.formatDuration
-import org.netzpfuscher.xcb_can.ui.theme.MonoStyle
 import org.netzpfuscher.xcb_can.ui.theme.XcbColors
 
 @Composable
@@ -56,7 +54,23 @@ fun FilesScreen(state: AppUiState, viewModel: AppViewModel) {
     val update = state.dbcUpdate
     var showSaveLayout by rememberSaveable { mutableStateOf(false) }
     var pendingTraceDelete by remember { mutableStateOf<FileEntry?>(null) }
+    var pendingBackupDelete by remember { mutableStateOf<FileEntry?>(null) }
     var pendingLayoutDelete by remember { mutableStateOf<SavedLayout?>(null) }
+    var pendingExport by remember { mutableStateOf<FileEntry?>(null) }
+    val dbcPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importDbcFromUri(uri)
+    }
+    val ecuPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importEcuArchiveFromUri(uri)
+    }
+    val saveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val pending = pendingExport
+        pendingExport = null
+        if (uri != null && pending != null) viewModel.saveFileToUri(pending.path, uri)
+    }
+    LaunchedEffect(Unit) { viewModel.refreshWorkspace() }
     XcbScreenColumn {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -64,7 +78,7 @@ fun FilesScreen(state: AppUiState, viewModel: AppViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Everything the app can replace lives outside the APK.",
+                    text = "Import files, manage DBC and traces, and export backups/logs.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = XcbColors.TextDim,
                     modifier = Modifier.padding(top = 2.dp),
@@ -77,7 +91,21 @@ fun FilesScreen(state: AppUiState, viewModel: AppViewModel) {
             )
         }
 
-        DataRootCard(state)
+        FileExplorerSection(
+            state = state,
+            onBrowseDbc = { dbcPicker.launch(arrayOf("*/*")) },
+            onBrowseEcuArchive = { ecuPicker.launch(arrayOf("*/*")) },
+        )
+
+        SharedStorageExportSection(
+            state = state,
+            viewModel = viewModel,
+            onSaveAs = { entry ->
+                pendingExport = entry
+                saveLauncher.launch(entry.name)
+            },
+            onDeleteBackup = { entry -> pendingBackupDelete = entry },
+        )
 
         SectionCard(
             title = "DBC definitions",
@@ -129,7 +157,7 @@ fun FilesScreen(state: AppUiState, viewModel: AppViewModel) {
             Spacer(Modifier.height(12.dp))
             if (state.dbcFiles.isEmpty()) {
                 Text(
-                    text = "No .dbc file found. Push one to ${state.paths.expectedDbc} and press Refresh. " +
+                    text = "No .dbc file found. Use the file explorer above to select a DBC from shared storage. " +
                         "The app still shows raw frames and observed IDs without a DBC.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = XcbColors.TextDim,
@@ -280,8 +308,7 @@ fun FilesScreen(state: AppUiState, viewModel: AppViewModel) {
             Spacer(Modifier.height(10.dp))
             if (state.traceFiles.isEmpty()) {
                 Text(
-                    text = "No recordings yet. Start a live stream and record, or push a .blf, .asc or .candump " +
-                        "file into ${state.paths.workspace}.",
+                    text = "No recordings yet. Start a live stream and record.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = XcbColors.TextDim,
                 )
@@ -321,30 +348,34 @@ fun FilesScreen(state: AppUiState, viewModel: AppViewModel) {
             }
         }
 
-        SectionCard(
-            title = "External storage policy",
-            subtitle = "No broad storage permission is requested.",
-        ) {
-            Text(
-                text = "Logs, recordings, layouts and DBC files sit under the app-specific external directory. " +
-                    "The data is visible to adb and survives app updates, but is removed when the app is uninstalled. " +
-                    "The ECU archive is read in place when a DDT4all module is added; it is never copied into the APK.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = XcbColors.TextDim,
-            )
-            Spacer(Modifier.height(10.dp))
-            InlineCode(
-                text = buildString {
-                    appendLine("adb push ecu.zip '${state.paths.ecuZip}'")
-                    appendLine("adb push megane-etech-xcb.dbc '${state.paths.expectedDbc}'")
-                    append("adb push <trace-file> '${state.paths.workspace}/'")
-                }
-            )
-        }
     }
 
     if (showSaveLayout) {
         SaveLayoutDialog(viewModel, onDismiss = { showSaveLayout = false })
+    }
+
+    pendingBackupDelete?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { pendingBackupDelete = null },
+            title = { Text("Delete ECU backup?") },
+            text = {
+                Text(
+                    "Permanently delete the ECU backup \"${entry.name.substringBeforeLast('.')}\"? " +
+                        "Its .json and .txt files are removed from workspace/ecu-backups."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingBackupDelete = null
+                        viewModel.deleteBackup(entry.path)
+                    },
+                ) { Text("Delete", color = XcbColors.Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBackupDelete = null }) { Text("Cancel") }
+            },
+        )
     }
 
     pendingTraceDelete?.let { entry ->
@@ -389,6 +420,228 @@ fun FilesScreen(state: AppUiState, viewModel: AppViewModel) {
                 TextButton(onClick = { pendingLayoutDelete = null }) { Text("Cancel") }
             },
         )
+    }
+}
+
+@Composable
+private fun FileExplorerSection(
+    state: AppUiState,
+    onBrowseDbc: () -> Unit,
+    onBrowseEcuArchive: () -> Unit,
+) {
+    val transfer = state.fileImport
+    SectionCard(
+        title = "File explorer",
+        subtitle = "Browse shared storage with Android's file picker. No broad storage permission is used.",
+    ) {
+        Text(
+            text = "Open Downloads, Documents, a USB drive or another provider, then select a DBC or an ecu.zip. " +
+                "The selected file is copied into the app's xcb data folder. Nothing is read in place from shared storage.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = XcbColors.TextDim,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            XcbActionButton(
+                text = "Select DBC file…",
+                outlined = true,
+                enabled = !transfer.busy,
+                onClick = onBrowseDbc,
+                modifier = Modifier.weight(1f),
+            )
+            XcbActionButton(
+                text = "Select ecu.zip…",
+                outlined = true,
+                enabled = !transfer.busy,
+                onClick = onBrowseEcuArchive,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Imported DBC files appear under DBC definitions and are loaded immediately. " +
+                "An imported ECU archive replaces the app's ecu.zip and reloads the DDT4all catalog.",
+            style = MaterialTheme.typography.bodySmall,
+            color = XcbColors.TextDim,
+        )
+        FileTransferStatus(transfer.busy, transfer.message, transfer.error, "Working…")
+    }
+}
+
+@Composable
+private fun SharedStorageExportSection(
+    state: AppUiState,
+    viewModel: AppViewModel,
+    onSaveAs: (FileEntry) -> Unit,
+    onDeleteBackup: (FileEntry) -> Unit,
+) {
+    val export = state.fileExport
+    val canDirect = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+    val files = state.backupFiles + state.traceFiles
+    SectionCard(
+        title = "Shared storage export",
+        subtitle = "Copy backups and logs to ${SharedStorage.downloadsRelativePath()} or save them anywhere.",
+    ) {
+        Text(
+            text = "The Download copy uses Android's MediaStore and appears under Download/${SharedStorage.DOWNLOAD_SUBFOLDER}. " +
+                "Save as… opens the system file picker so you can choose any shared folder or provider.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = XcbColors.TextDim,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            XcbActionButton(
+                text = "Copy all to Downloads",
+                outlined = true,
+                enabled = canDirect && !export.busy && files.isNotEmpty(),
+                onClick = { viewModel.copyAllToDownloads() },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (!canDirect) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Direct Download copy requires Android 10 or newer. Use Save as… on each file.",
+                style = MaterialTheme.typography.bodySmall,
+                color = XcbColors.Warn,
+            )
+        }
+        FileTransferStatus(export.busy, export.message, export.error, "Exporting…")
+        Spacer(Modifier.height(10.dp))
+        if (files.isEmpty()) {
+            Text(
+                text = "No ECU backups or recordings/logs yet. Run a DDT4all backup or record a trace, then press Refresh.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = XcbColors.TextDim,
+            )
+        } else {
+            if (state.backupFiles.isNotEmpty()) {
+                Text("ECU backups", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    state.backupFiles.forEach { entry ->
+                        ExportFileRow(
+                            entry = entry,
+                            canDirect = canDirect,
+                            busy = export.busy,
+                            onCopyToDownloads = { viewModel.copyToDownloads(entry.path) },
+                            onSaveAs = { onSaveAs(entry) },
+                            onDelete = { onDeleteBackup(entry) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+            if (state.traceFiles.isNotEmpty()) {
+                Text("Recordings & logs", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    state.traceFiles.forEach { entry ->
+                        ExportFileRow(
+                            entry = entry,
+                            canDirect = canDirect,
+                            busy = export.busy,
+                            onCopyToDownloads = { viewModel.copyToDownloads(entry.path) },
+                            onSaveAs = { onSaveAs(entry) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExportFileRow(
+    entry: FileEntry,
+    canDirect: Boolean,
+    busy: Boolean,
+    onCopyToDownloads: () -> Unit,
+    onSaveAs: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = XcbColors.BackgroundElevated,
+        border = BorderStroke(1.dp, XcbColors.Border),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(entry.name, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
+                Text(
+                    text = "${kindLabel(entry.kind)} · ${formatBytes(entry.sizeBytes)} · ${formatDate(entry.modifiedEpochSec)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = XcbColors.TextDim,
+                    maxLines = 1,
+                )
+            }
+            TextButton(
+                onClick = onCopyToDownloads,
+                enabled = canDirect && !busy,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("Copy to Downloads")
+            }
+            TextButton(
+                onClick = onSaveAs,
+                enabled = !busy,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("Save as…")
+            }
+            if (onDelete != null) {
+                TextButton(
+                    onClick = onDelete,
+                    enabled = !busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Delete", color = if (busy) XcbColors.TextMuted else XcbColors.Danger)
+                }
+            }
+        }
+    }
+}
+
+private fun kindLabel(kind: FileEntry.Kind): String = when (kind) {
+    FileEntry.Kind.BACKUP -> "ECU backup"
+    FileEntry.Kind.TRACE -> "Recording / log"
+    FileEntry.Kind.DBC -> "DBC"
+    FileEntry.Kind.OTHER -> "File"
+}
+
+@Composable
+private fun FileTransferStatus(
+    busy: Boolean,
+    message: String?,
+    error: String?,
+    busyMessage: String,
+) {
+    if (busy) {
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            Text(message ?: busyMessage, style = MaterialTheme.typography.bodySmall, color = XcbColors.TextDim)
+        }
+    } else {
+        message?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(it, style = MaterialTheme.typography.bodySmall, color = XcbColors.Good)
+        }
+        error?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(it, style = MaterialTheme.typography.bodySmall, color = XcbColors.Danger)
+        }
     }
 }
 
@@ -469,59 +722,6 @@ private fun SaveLayoutDialog(viewModel: AppViewModel, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun DataRootCard(state: AppUiState) {
-    val paths = state.paths
-    SectionCard(
-        title = "Data folder",
-        subtitle = if (paths.external) "App-specific external files" else "Internal fallback",
-    ) {
-        PathLine("Root", paths.root)
-        Spacer(Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StatusPill(
-                text = if (paths.ecuZipPresent) "ECU.ZIP PRESENT" else "ECU.ZIP MISSING",
-                color = if (paths.ecuZipPresent) XcbColors.Good else XcbColors.Warn,
-            )
-            StatusPill(
-                text = if (paths.expectedDbcPresent) "DBC PRESENT" else "DBC MISSING",
-                color = if (paths.expectedDbcPresent) XcbColors.Good else XcbColors.Warn,
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        PathLine(
-            "ECU archive (reserved for the DDT4all module)",
-            paths.ecuZip,
-            accent = if (paths.ecuZipPresent) XcbColors.Text else XcbColors.TextMuted,
-        )
-        Spacer(Modifier.height(10.dp))
-        PathLine(
-            "Expected DBC",
-            paths.expectedDbc,
-            accent = if (paths.expectedDbcPresent) XcbColors.Text else XcbColors.TextMuted,
-        )
-        Spacer(Modifier.height(10.dp))
-        PathLine("Recordings / workspace", paths.workspace)
-        Spacer(Modifier.height(10.dp))
-        PathLine("Layouts", paths.layoutsFile)
-        Spacer(Modifier.height(10.dp))
-        PathLine("Marker presets", paths.markerPresetsFile)
-        Spacer(Modifier.height(10.dp))
-        PathLine("Shortcut bindings (reserved)", paths.shortcutsFile)
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = "No ECU archive, DBC file, capture or recording is packaged in the APK. " +
-                "The paths above are resolved at runtime and shown here.",
-            style = MaterialTheme.typography.bodySmall,
-            color = XcbColors.TextDim,
-        )
-    }
-}
-
-@Composable
 private fun FileRow(
     entry: FileEntry,
     active: Boolean,
@@ -572,28 +772,6 @@ private fun FileRow(
                     Text("Delete", color = if (deleteEnabled) XcbColors.Danger else XcbColors.TextMuted)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun InlineCode(text: String) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = XcbColors.BackgroundElevated,
-        border = BorderStroke(1.dp, XcbColors.Border),
-    ) {
-        SelectionContainer {
-            Text(
-                text = text,
-                style = MonoStyle,
-                color = XcbColors.TextDim,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(12.dp),
-            )
         }
     }
 }

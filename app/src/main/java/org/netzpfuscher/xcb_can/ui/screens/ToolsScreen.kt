@@ -40,64 +40,27 @@ import org.netzpfuscher.xcb_can.core.BatterySource
 import org.netzpfuscher.xcb_can.storage.MarkerPresetStore
 import org.netzpfuscher.xcb_can.ui.AppUiState
 import org.netzpfuscher.xcb_can.ui.AppViewModel
-import org.netzpfuscher.xcb_can.ui.DataSource
 import org.netzpfuscher.xcb_can.ui.components.InlineNotice
 import org.netzpfuscher.xcb_can.ui.components.MetricBlock
-import org.netzpfuscher.xcb_can.ui.components.PathLine
 import org.netzpfuscher.xcb_can.ui.components.SectionCard
 import org.netzpfuscher.xcb_can.ui.components.StatusPill
 import org.netzpfuscher.xcb_can.ui.components.XcbActionButton
 import org.netzpfuscher.xcb_can.ui.components.XcbDropdown
 import org.netzpfuscher.xcb_can.ui.components.XcbScreenColumn
-import org.netzpfuscher.xcb_can.ui.components.XcbSegmentedOptions
 import org.netzpfuscher.xcb_can.ui.components.XcbSwitchRow
 import org.netzpfuscher.xcb_can.ui.formatClock
 import org.netzpfuscher.xcb_can.ui.formatPhysical
 import org.netzpfuscher.xcb_can.ui.theme.MonoStyle
 import org.netzpfuscher.xcb_can.ui.theme.XcbColors
 
-private enum class ToolTab(val label: String) {
-    BATTERY("Battery cell map"),
-    MARKERS("Marker presets"),
-    DIAGNOSTICS("Diagnostics"),
+@Composable
+fun BatteryScreen(state: AppUiState, viewModel: AppViewModel) {
+    XcbScreenColumn { BatteryTab(state, viewModel) }
 }
 
 @Composable
-fun ToolsScreen(state: AppUiState, viewModel: AppViewModel) {
-    var tabName by rememberSaveable { mutableStateOf(ToolTab.BATTERY.name) }
-    val tab = ToolTab.entries.firstOrNull { it.name == tabName } ?: ToolTab.BATTERY
-
-    XcbScreenColumn {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Battery analysis, marker presets and the diagnostics extension point.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = XcbColors.TextDim,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-            StatusPill(
-                text = if (state.source == DataSource.TRACE) "TRACE" else "LIVE",
-                color = XcbColors.Secondary,
-            )
-        }
-
-        XcbSegmentedOptions(
-            options = ToolTab.entries.map { it to it.label },
-            selected = tab,
-            onSelect = { tabName = it.name },
-        )
-
-        when (tab) {
-            ToolTab.BATTERY -> BatteryTab(state, viewModel)
-            ToolTab.MARKERS -> MarkerPresetsTab(state, viewModel)
-            ToolTab.DIAGNOSTICS -> DiagnosticsTab(state)
-        }
-    }
+fun MarkerPresetsScreen(state: AppUiState, viewModel: AppViewModel) {
+    XcbScreenColumn { MarkerPresetsTab(state, viewModel) }
 }
 
 @Composable
@@ -505,75 +468,6 @@ private fun MarkerPresetButton(
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
-    }
-}
-
-@Composable
-private fun DiagnosticsTab(state: AppUiState) {
-    SectionCard(
-        title = "DDT4all extension",
-        subtitle = "Reserved for the native ECU layout renderer.",
-    ) {
-        Text(
-            text = "DDT4all is intentionally excluded from this build. The diagnostics boundary and reserved data paths are in place, " +
-                "so a native module can be added without changing the CAN engine, storage, recorder or screens.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = XcbColors.TextDim,
-        )
-        Spacer(Modifier.height(10.dp))
-        if (state.diagnosticsModules.isEmpty()) {
-            InlineNotice("No diagnostics module registered.", XcbColors.TextMuted)
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                state.diagnosticsModules.forEach { module ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = XcbColors.BackgroundElevated,
-                        border = BorderStroke(1.dp, XcbColors.Border),
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = module.displayName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                StatusPill(
-                                    text = if (module.available) "AVAILABLE" else "NOT PORTED",
-                                    color = if (module.available) XcbColors.Good else XcbColors.Warn,
-                                )
-                            }
-                            Text(
-                                text = module.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = XcbColors.TextDim,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                            module.reason?.let { reason ->
-                                Text(
-                                    text = reason,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = XcbColors.TextDim,
-                                    modifier = Modifier.padding(top = 4.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        PathLine("Reserved ECU archive", state.paths.ecuZip, accent = if (state.paths.ecuZipPresent) XcbColors.Text else XcbColors.TextMuted)
-        Spacer(Modifier.height(8.dp))
-        PathLine("Reserved DBC path", state.paths.expectedDbc)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Nothing in this screen reads or extracts ecu.zip yet. When a module is registered under the ddt4all id, " +
-                "it receives the CAN session, active DBC and trace through DiagnosticsRuntime.",
-            style = MaterialTheme.typography.bodySmall,
-            color = XcbColors.TextMuted,
-        )
     }
 }
 

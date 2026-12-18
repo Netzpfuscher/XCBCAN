@@ -13,7 +13,7 @@ data class FileEntry(
     val modifiedEpochSec: Long,
     val kind: Kind,
 ) {
-    enum class Kind { TRACE, DBC, OTHER }
+    enum class Kind { TRACE, DBC, BACKUP, OTHER }
 }
 
 data class PathSummary(
@@ -25,6 +25,7 @@ data class PathSummary(
     val expectedDbc: String,
     val expectedDbcPresent: Boolean,
     val workspace: String,
+    val backupDir: String,
     val layoutsFile: String,
     val markerPresetsFile: String,
     val shortcutsFile: String,
@@ -40,6 +41,7 @@ class AppPaths(context: Context) {
     private val externalBase: File? = context.getExternalFilesDir(null)
     val root: File = File(externalBase ?: context.filesDir, "xcb")
     val workspace: File = File(root, "workspace")
+    val backupDir: File = File(workspace, "ecu-backups")
     val layoutsFile: File = File(root, "xcb-layouts.json")
     val markerPresetsFile: File = File(root, "xcb-marker-presets.json")
     val shortcutsFile: File = File(root, "xcb-shortcuts.json")
@@ -56,6 +58,7 @@ class AppPaths(context: Context) {
     fun ensureDirectories() {
         runCatching { root.mkdirs() }
         runCatching { workspace.mkdirs() }
+        runCatching { backupDir.mkdirs() }
     }
 
     fun dbcFiles(): List<File> {
@@ -76,6 +79,14 @@ class AppPaths(context: Context) {
 
     fun traceEntries(): List<FileEntry> = traceFiles().map { it.toEntry(FileEntry.Kind.TRACE) }
 
+    fun backupFiles(): List<File> =
+        backupDir.listFiles()
+            ?.filter { it.isFile }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+
+    fun backupEntries(): List<FileEntry> = backupFiles().map { it.toEntry(FileEntry.Kind.BACKUP) }
+
     fun dbcEntries(): List<FileEntry> = dbcFiles().map { it.toEntry(FileEntry.Kind.DBC) }
 
     fun summary(): PathSummary = PathSummary(
@@ -87,6 +98,7 @@ class AppPaths(context: Context) {
         expectedDbc = expectedDbc.absolutePath,
         expectedDbcPresent = expectedDbc.isFile,
         workspace = workspace.absolutePath,
+        backupDir = backupDir.absolutePath,
         layoutsFile = layoutsFile.absolutePath,
         markerPresetsFile = markerPresetsFile.absolutePath,
         shortcutsFile = shortcutsFile.absolutePath,

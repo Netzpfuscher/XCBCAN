@@ -18,6 +18,7 @@ import org.netzpfuscher.xcb_can.core.calculateBitTiming
 import org.netzpfuscher.xcb_can.transport.AdapterInfo
 import org.netzpfuscher.xcb_can.transport.BusMode
 import org.netzpfuscher.xcb_can.transport.CanConfig
+import org.netzpfuscher.xcb_can.transport.FrameSubscriptionHub
 import org.netzpfuscher.xcb_can.transport.CanSession
 import org.netzpfuscher.xcb_can.transport.LinkStatus
 import org.netzpfuscher.xcb_can.transport.TimingInfo
@@ -37,6 +38,12 @@ class CandlelightSession(
 ) : CanSession, AutoCloseable {
     private val _frames = MutableSharedFlow<CanFrame>(extraBufferCapacity = 4096)
     override val frames: SharedFlow<CanFrame> = _frames
+    private val frameHub = FrameSubscriptionHub()
+
+    override fun subscribeFrames(
+        filter: (CanFrame) -> Boolean,
+        onFrame: (CanFrame) -> Unit,
+    ): AutoCloseable = frameHub.subscribe(filter, onFrame)
     private val _status = MutableStateFlow(LinkStatus())
     override val status: StateFlow<LinkStatus> = _status
 
@@ -313,20 +320,20 @@ class CandlelightSession(
                 if (!streaming) return
                 val now = epochMillis() / 1000.0
                 val frame = message.frame
-                _frames.tryEmit(
-                    CanFrame(
-                        timestampSec = (now - startEpochSec).coerceAtLeast(0.0),
-                        epochSec = now,
-                        canId = frame.canId,
-                        extended = frame.extended,
-                        remote = frame.remote,
-                        fd = frame.fd,
-                        brs = frame.brs,
-                        esi = frame.esi,
-                        dlc = frame.dlc,
-                        data = frame.data,
-                    )
+                val out = CanFrame(
+                    timestampSec = (now - startEpochSec).coerceAtLeast(0.0),
+                    epochSec = now,
+                    canId = frame.canId,
+                    extended = frame.extended,
+                    remote = frame.remote,
+                    fd = frame.fd,
+                    brs = frame.brs,
+                    esi = frame.esi,
+                    dlc = frame.dlc,
+                    data = frame.data,
                 )
+                _frames.tryEmit(out)
+                frameHub.dispatch(out)
             }
             is GsUsbIncoming.ErrorReport -> {
                 val b0 = message.errData.getOrNull(0)?.toInt() ?: 0

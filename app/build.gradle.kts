@@ -18,8 +18,8 @@ android {
         // there avoids enabling newer platform behaviour the vehicle image
         // does not implement while still compiling against the current SDK.
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.2.2-native"
+        versionCode = 7
+        versionName = "0.2.3-native"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

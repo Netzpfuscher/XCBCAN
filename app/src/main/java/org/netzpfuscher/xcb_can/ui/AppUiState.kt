@@ -30,7 +30,9 @@ enum class Destination(val label: String, val title: String) {
     SIGNALS("Signals", "Signals"),
     FILES("Files", "Files & data"),
     ADAPTER("Adapter", "Adapter"),
-    TOOLS("Tools", "Tools"),
+    BATTERY("Battery", "Battery cell map"),
+    MARKERS("Markers", "Marker presets"),
+    DDT4ALL("DDT4all", "DDT4all"),
 }
 
 enum class DataSource(val label: String) {
@@ -42,6 +44,12 @@ data class UiToast(
     val id: Long,
     val message: String,
     val isError: Boolean = false,
+)
+
+data class FileTransferUi(
+    val busy: Boolean = false,
+    val message: String? = null,
+    val error: String? = null,
 )
 
 data class DbcUpdateUi(
@@ -115,6 +123,9 @@ data class AppUiState(
     val dbcError: String? = null,
     val dbcUpdate: DbcUpdateUi = DbcUpdateUi(),
     val traceFiles: List<FileEntry> = emptyList(),
+    val backupFiles: List<FileEntry> = emptyList(),
+    val fileImport: FileTransferUi = FileTransferUi(),
+    val fileExport: FileTransferUi = FileTransferUi(),
     val trace: CanTrace? = null,
     val traceError: String? = null,
     val traceLoading: Boolean = false,

@@ -45,10 +45,19 @@ class VirtualCanSession(
 
     private val _frames = MutableSharedFlow<CanFrame>(extraBufferCapacity = 4096)
     override val frames: SharedFlow<CanFrame> = _frames
+    private val frameHub = FrameSubscriptionHub()
+
+    override fun subscribeFrames(
+        filter: (CanFrame) -> Boolean,
+        onFrame: (CanFrame) -> Unit,
+    ): AutoCloseable = frameHub.subscribe(filter, onFrame)
     private val _status = MutableStateFlow(LinkStatus())
     override val status: StateFlow<LinkStatus> = _status
 
-    val bus: VirtualBus = VirtualBus { frame -> _frames.tryEmit(frame) }
+    val bus: VirtualBus = VirtualBus { frame ->
+        _frames.tryEmit(frame)
+        frameHub.dispatch(frame)
+    }
 
     private val info = AdapterInfo(
         transport = "Virtual CANable 2.5 Simulator",
@@ -138,12 +147,12 @@ class VirtualCanSession(
                 for (i in 0 until count) {
                     val spec = generated[((emittedFrames + i) % generated.size).toInt()]
                     val ts = (emittedFrames + i).toDouble() / frameRate
-                    _frames.tryEmit(
-                        spec.copy(
-                            timestampSec = ts,
-                            epochSec = startEpochMs / 1000.0 + ts,
-                        )
+                    val frame = spec.copy(
+                        timestampSec = ts,
+                        epochSec = startEpochMs / 1000.0 + ts,
                     )
+                    _frames.tryEmit(frame)
+                    frameHub.dispatch(frame)
                 }
                 emittedFrames += count
                 tick++
@@ -188,6 +197,7 @@ class VirtualCanSession(
         bus.publishFromHost(canonical)
         if (mode == BusMode.INTERNAL_LOOPBACK || mode == BusMode.EXTERNAL_LOOPBACK) {
             _frames.tryEmit(canonical)
+            frameHub.dispatch(canonical)
         }
     }
 

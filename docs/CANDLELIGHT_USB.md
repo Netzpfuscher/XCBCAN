@@ -56,10 +56,12 @@ device not supported" warning, while the CDC-ACM SLCAN firmware produced that
 warning. The descriptor difference is therefore CDC-ACM versus vendor-specific
 class, not FTDI versus non-FTDI. Emulating FTDI's VID/PID is not required.
 
-The manifest device filter includes both the CDC-ACM SLCAN IDs and
-`1d50:606f`, so AAOS can offer XCB CAN Studio for either firmware. The app also
-auto-selects the matching adapter mode when it is launched by a USB attach
-intent.
+The manifest device filter uses explicit IDs for the CDC-ACM SLCAN adapters
+and `1d50:606f`, so AAOS can offer XCB CAN Studio for either firmware. The
+generic CDC class filters were removed to stop the head unit's internal
+Microchip `0424:4910` NCM/IAP bridge from launching the app on wake. The app
+still auto-selects the matching adapter mode when it is launched by a USB
+attach intent for a known CAN adapter.
 
 The original OBD dongle remains a different protocol. Its FTDI chip is a
 USB-UART bridge, and the dongle behind it speaks ELM327/OBD-II, not SLCAN.
@@ -75,7 +77,7 @@ App:
 
 ```bash
 ./scripts/build-release.sh
-adb install -r dist/XCB-CAN-Studio-0.2.2-native-arm64-v8a.apk
+adb install -r dist/XCB-CAN-Studio-0.2.3-native-arm64-v8a.apk
 ```
 
 Open the app. A USB attach should select **Adapter → USB Candlelight** and

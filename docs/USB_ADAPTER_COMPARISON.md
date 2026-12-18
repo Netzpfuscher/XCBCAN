@@ -60,19 +60,21 @@ interface-level protocol. It worked on the AAOS emulator, which checks
 interfaces, but a head-unit implementation that matches the device descriptor
 would not offer the app.
 
-The filter has been updated to:
+The filter was later narrowed to explicit known adapters only:
 
 ```xml
-<usb-device class="2" subclass="2" />
-<usb-device class="10" />
 <usb-device vendor-id="1155" product-id="22336" />
 <usb-device vendor-id="5840" product-id="4478" />
+<usb-device vendor-id="7504" product-id="24687" />
 ```
 
-`5840:4478` is the observed MCS `16d0:117e` adapter. The class/subclass filter
-now matches both the device-level `02/02/00` descriptor and the interface-level
-`02/02/01` descriptor. The obsolete Candlelight-only IDs were removed because
-the app does not implement Candlelight.
+`5840:4478` is the observed MCS `16d0:117e` adapter. The generic CDC entries
+(`class="2" subclass="2"` and `class="10"`) were removed after a head-unit
+wake regression: the unit's built-in Microchip `0424:4910` USB49xx NCM/IAP
+bridge re-enumerates on wake, matched the broad CDC filter, and launched the
+app on the Adapter page even with no external CANable attached. The explicit
+ids still auto-launch for the MCS/Candlelight/STM32 adapters; unknown CDC-ACM
+adapters remain available for manual selection in the app.
 
 Reinstall the rebuilt APK on the head unit and attach the CANable again. The
 vehicle should now offer XCB CAN Studio for the device.

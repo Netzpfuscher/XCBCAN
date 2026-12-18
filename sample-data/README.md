@@ -9,11 +9,10 @@ trying the app and for the unit tests:
 | `live_sample.candump` | A short real candump with vehicle-speed frames. |
 | `live_sample.blf` | A small real Vector BLF sample. |
 
-`ecu.zip` is not shipped here. It belongs next to these files on the device,
-but the current build has no DDT4all module that reads it. Pass its path to
-`scripts/push-data.sh` to place it for a future module.
+`ecu.zip` is not shipped here. It belongs next to these files on the device
+for the **DDT4all** destination, which reads it in place. Pass its path to
+`scripts/push-data.sh` to place it in the external folder.
 
 Use [`scripts/push-data.sh`](../scripts/push-data.sh) after installing and
-launching the app once. The app's **Files & data** screen shows the exact
-data folder and adb commands for the installed variant (release and debug use
-different package ids).
+launching the app once. See the top-level README for the data folder and adb
+commands; release and debug use different package ids.

@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Eight persistent marker labels used by the Tools marker buttons.
+ * Eight persistent marker labels used by the Markers destination.
  */
 class MarkerPresetStore(private val file: File) {
     companion object {

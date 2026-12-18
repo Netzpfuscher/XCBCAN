@@ -88,4 +88,14 @@ interface DiagnosticsCanLink {
     val status: StateFlow<LinkStatus>
     val frames: SharedFlow<CanFrame>
     suspend fun sendFrame(frame: CanFrame)
+
+    /**
+     * Optional low-latency frame subscription with a filter. Implementations
+     * that can dispatch directly return a closeable; the default falls back to
+     * collecting [frames].
+     */
+    fun subscribeFrames(
+        filter: (CanFrame) -> Boolean,
+        onFrame: (CanFrame) -> Unit,
+    ): AutoCloseable? = null
 }
